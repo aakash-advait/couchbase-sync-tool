@@ -129,9 +129,10 @@ def main():
         print("  1. Copy (replace) entire database (bucket)")
         print("  2. Copy (replace) an entire scope")
         print("  3. Copy (replace) an entire collection")
-        print("  4. Exit")
+        print("  4. Import all indexes")
+        print("  5. Exit")
 
-        choice = input("Enter your choice (1-4): ")
+        choice = input("Enter your choice (1-5): ")
         if choice == '1':
             confirm = input(f"Are you sure you want to replace the entire bucket '{DESTINATION_DB_CONFIG['bucket_name']}'? (yes/no): ")
             if confirm.lower() == 'yes':
@@ -144,10 +145,17 @@ def main():
         elif choice == '3':
             sync_collection_menu(sync_manager)
         elif choice == '4':
+            confirm = input(f"Are you sure you want to import all indexes to bucket '{DESTINATION_DB_CONFIG['bucket_name']}'? (yes/no): ")
+            if confirm.lower() == 'yes':
+                if sync_manager.sync_indexes():
+                    logging.info("Index import completed successfully.")
+                else:
+                    logging.error("Index import completed with errors. Check logs for details.")
+        elif choice == '5':
             print("Exiting.")
             break
         else:
-            print("Invalid choice. Please enter a number between 1 and 4.")
+            print("Invalid choice. Please enter a number between 1 and 5.")
 
 
 

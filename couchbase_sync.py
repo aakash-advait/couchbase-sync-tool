@@ -97,6 +97,47 @@ class CouchbaseSync:
         log.info(f"Finished sync for scope '{scope_name}'")
         return all_successful
 
+    def sync_indexes(self):
+        log.info(f"Starting index sync for bucket '{self.source_bucket_name}'")
+        try:
+            query = f"SELECT * FROM system:indexes WHERE bucket_id = '{self.source_bucket_name}'"
+            result = self.source_cluster.query(query)
+
+            index_count = 0
+            for row in result.rows():
+                index_info = row.get('indexes', row)
+                name = index_info.get('name')
+                scope_id = index_info.get('scope_id', '_default')
+                keyspace_id = index_info.get('keyspace_id')
+                index_key = index_info.get('index_key', [])
+                condition = index_info.get('condition')
+                is_primary = index_info.get('is_primary', False)
+
+                dest_keyspace = f"`{self.dest_bucket_name}`.`{scope_id}`.`{keyspace_id}`"
+
+                if is_primary:
+                    create_query = f"CREATE PRIMARY INDEX `{name}` ON {dest_keyspace}"
+                else:
+                    keys_str = ", ".join(index_key)
+                    create_query = f"CREATE INDEX `{name}` ON {dest_keyspace} ({keys_str})"
+                    if condition:
+                        create_query += f" WHERE {condition}"
+
+                try:
+                    self.dest_cluster.query(create_query).execute()
+                    index_count += 1
+                except CouchbaseException as e:
+                    if "already exists" in str(e).lower():
+                        log.info(f"Index '{name}' already exists on destination.")
+                    else:
+                        log.error(f"Failed to create index '{name}': {e}")
+
+            log.info(f"Finished index sync. Synced {index_count} indexes.")
+            return True
+        except CouchbaseException as e:
+            log.error(f"An error occurred during index sync: {e}")
+            return False
+
     def sync_database(self):
         log.info(f"Starting sync for bucket '{self.source_bucket_name}'")
         scopes = self.get_scopes()
