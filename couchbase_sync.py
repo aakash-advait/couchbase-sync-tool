@@ -136,8 +136,11 @@ class CouchbaseSync:
                     self.dest_cluster.query(query).execute()
                     return True, name, None
                 except CouchbaseException as e:
-                    if "already exists" in str(e).lower():
+                    err_msg = str(e).lower()
+                    if "already exists" in err_msg:
                         return True, name, "already exists"
+                    elif "build already in progress" in err_msg or "retried in background" in err_msg:
+                        return True, name, "building in background"
                     return False, name, str(e)
 
             with concurrent.futures.ThreadPoolExecutor() as executor:
@@ -149,6 +152,8 @@ class CouchbaseSync:
                         index_count += 1
                         if msg == "already exists":
                             log.info(f"Index '{name}' already exists on destination.")
+                        elif msg == "building in background":
+                            log.info(f"Index '{name}' creation queued (building in background).")
                     else:
                         log.error(f"Failed to create index '{name}': {msg}")
 
