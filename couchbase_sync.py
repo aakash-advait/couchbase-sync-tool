@@ -1,5 +1,6 @@
 import logging
 import time
+import concurrent.futures
 from datetime import timedelta
 
 from couchbase.auth import PasswordAuthenticator
@@ -103,7 +104,7 @@ class CouchbaseSync:
             query = f"SELECT * FROM system:indexes WHERE bucket_id = '{self.source_bucket_name}'"
             result = self.source_cluster.query(query)
 
-            index_count = 0
+            indexes_to_create = []
             for row in result.rows():
                 index_info = row.get('indexes', row)
                 name = index_info.get('name')
@@ -123,16 +124,38 @@ class CouchbaseSync:
                     if condition:
                         create_query += f" WHERE {condition}"
 
+                indexes_to_create.append((name, create_query))
+
+            total_indexes = len(indexes_to_create)
+            log.info(f"Found {total_indexes} indexes to sync. Starting creation...")
+
+            index_count = 0
+
+            def create_index(name, query):
                 try:
-                    self.dest_cluster.query(create_query).execute()
-                    index_count += 1
+                    self.dest_cluster.query(query).execute()
+                    return True, name, None
                 except CouchbaseException as e:
                     if "already exists" in str(e).lower():
-                        log.info(f"Index '{name}' already exists on destination.")
-                    else:
-                        log.error(f"Failed to create index '{name}': {e}")
+                        return True, name, "already exists"
+                    return False, name, str(e)
 
-            log.info(f"Finished index sync. Synced {index_count} indexes.")
+            with concurrent.futures.ThreadPoolExecutor() as executor:
+                futures = {executor.submit(create_index, name, query): name for name, query in indexes_to_create}
+
+                for future in concurrent.futures.as_completed(futures):
+                    success, name, msg = future.result()
+                    if success:
+                        index_count += 1
+                        if msg == "already exists":
+                            log.info(f"Index '{name}' already exists on destination.")
+                    else:
+                        log.error(f"Failed to create index '{name}': {msg}")
+
+                    if index_count % 10 == 0 and index_count > 0:
+                        log.info(f"Synced {index_count} out of {total_indexes} indexes...")
+
+            log.info(f"Finished index sync. Synced {index_count} out of {total_indexes} indexes.")
             return True
         except CouchbaseException as e:
             log.error(f"An error occurred during index sync: {e}")
